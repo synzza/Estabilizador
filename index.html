@@ -142,4 +142,50 @@ small{color:var(--mute)}
     ctx.translate(W/2+cx,H/2+cy);ctx.scale(z,z);
     ctx.drawImage(video,-W/2,-H/2,W,H);
     ctx.restore();
-    $('fps').firstChild.t
+    $('fps').firstChild.textContent=Math.round(fpsAvg)+' fps';
+  }
+
+  function pickMime(){
+    var c=['video/mp4;codecs=avc1','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'];
+    for(var i=0;i<c.length;i++){if(window.MediaRecorder&&MediaRecorder.isTypeSupported(c[i]))return c[i]}
+    return '';
+  }
+  function fmt(s){var m=Math.floor(s/60),r=Math.floor(s%60);return (m<10?'0':'')+m+':'+(r<10?'0':'')+r}
+
+  function startRec(){
+    var out=cv.captureStream(30);
+    stream.getAudioTracks().forEach(function(t){out.addTrack(t)});
+    var mime=pickMime();chunks=[];
+    try{rec=new MediaRecorder(out,mime?{mimeType:mime,videoBitsPerSecond:8000000}:undefined)}
+    catch(e){setMsg('<div><b>Este navegador não consegue gravar vídeo.</b></div>');return}
+    rec.ondataavailable=function(e){if(e.data.size)chunks.push(e.data)};
+    rec.onstop=function(){
+      var type=rec.mimeType||'video/webm',blob=new Blob(chunks,{type:type});
+      var ext=type.indexOf('mp4')>-1?'mp4':'webm';
+      var a=$('dl');a.href=URL.createObjectURL(blob);a.download='estabilizado-'+Date.now()+'.'+ext;
+      $('info').textContent='Vídeo pronto · '+(blob.size/1048576).toFixed(1)+' MB';
+      $('done').classList.add('show');
+    };
+    rec.start(1000);t0=Date.now();
+    $('done').classList.remove('show');
+    $('recbtn').classList.add('on');$('timer').classList.add('rec');
+    tick=setInterval(function(){$('timer').textContent=fmt((Date.now()-t0)/1000)},250);
+  }
+  function stopRec(){
+    rec.stop();clearInterval(tick);
+    $('recbtn').classList.remove('on');$('timer').classList.remove('rec');
+  }
+
+  $('start').onclick=open;
+  $('recbtn').onclick=function(){if(rec&&rec.state==='recording')stopRec();else startRec()};
+  $('flip').onclick=function(){if(rec&&rec.state==='recording')return;facing=facing==='environment'?'user':'environment';open()};
+  document.querySelectorAll('#level button').forEach(function(b){
+    b.onclick=function(){
+      level=+b.dataset.l;
+      document.querySelectorAll('#level button').forEach(function(x){x.setAttribute('aria-pressed',x===b)});
+    };
+  });
+})();
+</script>
+</body>
+</html>
