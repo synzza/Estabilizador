@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Estabilizador</title>
+<style>
+:root{--bg:#101214;--panel:#1a1d20;--text:#e9e6df;--mute:#8d9399;--rec:#ff4a3d;--ok:#7fd1a8;color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--text);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+#app{height:100%;display:flex;flex-direction:column;gap:10px;padding:10px}
+#stage{position:relative;flex:1;min-height:0;background:#000;border-radius:14px;overflow:hidden;display:flex;align-items:center;justify-content:center}
+canvas{max-width:100%;max-height:100%;display:block}
+#video{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+#msg{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center}
+#hud{position:absolute;top:10px;left:10px;right:10px;display:flex;justify-content:space-between;align-items:center;pointer-events:none;font-size:14px}
+#hud span{background:rgba(0,0,0,.55);padding:4px 10px;border-radius:99px}
+#timer.rec{color:var(--rec)}
+#shake{width:84px;height:6px;border-radius:3px;background:rgba(255,255,255,.2);overflow:hidden;display:inline-block;vertical-align:middle;margin-left:8px}
+#shake i{display:block;height:100%;width:0;background:var(--ok)}
+.panel{background:var(--panel);border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:12px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.seg{display:flex;background:var(--bg);border-radius:10px;padding:3px}
+.seg button{border:0;background:none;color:var(--mute);padding:8px 14px;border-radius:8px;font:inherit}
+.seg button[aria-pressed=true]{background:var(--text);color:var(--bg)}
+button{font:inherit;color:var(--text);cursor:pointer}
+button:focus-visible{outline:2px solid var(--text);outline-offset:2px}
+.primary{border:0;background:var(--text);color:var(--bg);padding:12px 20px;border-radius:12px;font-weight:600}
+.ghost{border:1px solid #3a3f44;background:none;padding:10px 14px;border-radius:12px}
+#recbtn{width:68px;height:68px;border-radius:50%;border:4px solid var(--text);background:none;padding:0;display:grid;place-items:center}
+#recbtn i{width:46px;height:46px;border-radius:50%;background:var(--rec);transition:all .15s}
+#recbtn.on i{width:26px;height:26px;border-radius:6px}
+#recbtn:disabled{opacity:.4}
+label.sw{display:flex;align-items:center;gap:8px}
+#done{display:none}
+#done.show{display:flex}
+small{color:var(--mute)}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <video id="video" playsinline muted autoplay></video>
+    <canvas id="cv"></canvas>
+    <div id="hud"><span id="timer">00:00</span><span>Movimento<b id="shake"><i></i></b></span></div>
+    <div id="msg">
+      <div><b>Estabilizador de câmera</b><br><small>A imagem é estabilizada em tempo real e gravada já corrigida.</small></div>
+      <button class="primary" id="start">Ativar câmera</button>
+    </div>
+  </div>
+
+  <div class="panel" id="controls">
+    <div class="row">
+      <label class="sw"><input type="checkbox" id="on" checked> Estabilizar</label>
+      <div class="seg" id="level" role="group" aria-label="Intensidade">
+        <button data-l="0" aria-pressed="false">Leve</button>
+        <button data-l="1" aria-pressed="true">Média</button>
+        <button data-l="2" aria-pressed="false">Forte</button>
+      </div>
+    </div>
+    <div class="row">
+      <button class="ghost" id="flip">Trocar câmera</button>
+      <button id="recbtn" aria-label="Gravar" disabled><i></i></button>
+      <span id="fps"><small>—</small></span>
+    </div>
+    <div class="row" id="done">
+      <small id="info">Vídeo pronto</small>
+      <a class="primary" id="dl" style="text-decoration:none">Salvar vídeo</a>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  var $=function(id){return document.getElementById(id)};
+  var video=$('video'),cv=$('cv'),ctx=cv.getContext('2d'),msg=$('msg');
+  var small=document.createElement('canvas'),sw=80,sh=45;small.width=sw;small.height=sh;
+  var sctx=small.getContext('2d',{willReadFrequently:true});
+  var LEVELS=[{z:1.08,a:0.80},{z:1.15,a:0.90},{z:1.25,a:0.95}];
+  var level=1,facing='environment',stream=null,prev=null;
+  var px=0,py=0,sx=0,sy=0,W=1280,H=720;
+  var rec=null,chunks=[],t0=0,tick=null,lastT=performance.now(),fpsAvg=30,running=false;
+
+  function setMsg(html){msg.innerHTML=html;msg.style.display='flex'}
+
+  async function open(){
+    if(stream){stream.getTracks().forEach(function(t){t.stop()})}
+    var base={video:{facingMode:facing,width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}}};
+    try{stream=await navigator.mediaDevices.getUserMedia(Object.assign({audio:true},base))}
+    catch(e){
+      try{stream=await navigator.mediaDevices.getUserMedia(base)}
+      catch(e2){
+        setMsg('<div><b>Não consegui acessar a câmera.</b><br><small>Permita o acesso à câmera nas configurações do navegador.</small></div><button class="primary" id="retry">Tentar de novo</button>');
+        $('retry').onclick=open;return;
+      }
+    }
+    video.srcObject=stream;await video.play();
+    await new Promise(function(r){if(video.videoWidth)r();else video.onloadedmetadata=r});
+    W=video.videoWidth;H=video.videoHeight;cv.width=W;cv.height=H;
+    px=py=sx=sy=0;prev=null;msg.style.display='none';$('recbtn').disabled=false;
+    if(!running){running=true;loop()}
+  }
+
+  function gray(){
+    sctx.drawImage(video,0,0,sw,sh);
+    var d=sctx.getImageData(0,0,sw,sh).data,g=new Uint8Array(sw*sh);
+    for(var i=0,j=0;i<d.length;i+=4,j++)g[j]=(d[i]*77+d[i+1]*150+d[i+2]*29)>>8;
+    return g;
+  }
+  function motion(p,c){
+    var R=6,m=10,best=1e12,bx=0,by=0;
+    for(var dy=-R;dy<=R;dy++)for(var dx=-R;dx<=R;dx++){
+      var s=0;
+      for(var y=m;y<sh-m;y+=2){var o=y*sw,o2=(y+dy)*sw+dx;
+        for(var x=m;x<sw-m;x+=2){var v=p[o+x]-c[o2+x];s+=v<0?-v:v}}
+      s+=(Math.abs(dx)+Math.abs(dy))*40;
+      if(s<best){best=s;bx=dx;by=dy}
+    }
+    return [bx,by];
+  }
+
+  function loop(){
+    requestAnimationFrame(loop);
+    if(video.readyState<2)return;
+    var now=performance.now();fpsAvg=fpsAvg*0.95+(1000/Math.max(1,now-lastT))*0.05;lastT=now;
+    var L=LEVELS[level],on=$('on').checked,z=on?L.z:1,cx=0,cy=0;
+    var g=gray();
+    if(on&&prev){
+      var m=motion(prev,g),k=W/sw;
+      px+=m[0]*k;py+=m[1]*k;
+      sx=L.a*sx+(1-L.a)*px;sy=L.a*sy+(1-L.a)*py;
+      cx=sx-px;cy=sy-py;
+      var lim=W*(z-1)/2,limy=H*(z-1)/2;
+      var ox=cx,oy=cy;
+      cx=Math.max(-lim,Math.min(lim,cx));cy=Math.max(-limy,Math.min(limy,cy));
+      if(cx!==ox)px=sx-cx;if(cy!==oy)py=sy-cy;
+      var mag=Math.min(1,Math.hypot(m[0],m[1])/5);
+      document.querySelector('#shake i').style.width=(mag*100)+'%';
+    }else if(!on){px=py=sx=sy=0;document.querySelector('#shake i').style.width='0'}
+    prev=g;
+    ctx.save();
+    ctx.translate(W/2+cx,H/2+cy);ctx.scale(z,z);
+    ctx.drawImage(video,-W/2,-H/2,W,H);
+    ctx.restore();
+    $('fps').firstChild.t
