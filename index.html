@@ -74,7 +74,7 @@ small{color:var(--mute)}
 (function(){
   var $=function(id){return document.getElementById(id)};
   var video=$('video'),cv=$('cv'),ctx=cv.getContext('2d'),msg=$('msg');
-  var small=document.createElement('canvas'),sw=80,sh=45;small.width=sw;small.height=sh;
+  var small=document.createElement('canvas'),sw=160,sh=90;small.width=sw;small.height=sh;
   var sctx=small.getContext('2d',{willReadFrequently:true});
   var LEVELS=[{z:1.08,a:0.80},{z:1.15,a:0.90},{z:1.25,a:0.95}];
   var level=1,facing='environment',stream=null,prev=null;
@@ -108,16 +108,20 @@ small{color:var(--mute)}
     return g;
   }
   function motion(p,c){
-    var R=6,m=10,best=1e12,bx=0,by=0;
-    for(var dy=-R;dy<=R;dy++)for(var dx=-R;dx<=R;dx++){
-      var s=0;
-      for(var y=m;y<sh-m;y+=2){var o=y*sw,o2=(y+dy)*sw+dx;
-        for(var x=m;x<sw-m;x+=2){var v=p[o+x]-c[o2+x];s+=v<0?-v:v}}
-      s+=(Math.abs(dx)+Math.abs(dy))*40;
-      if(s<best){best=s;bx=dx;by=dy}
-    }
-    return [bx,by];
+  var R=5,m=12,N=2*R+1,S=new Float64Array(N*N),best=1e15,bx=0,by=0;
+  for(var dy=-R;dy<=R;dy++)for(var dx=-R;dx<=R;dx++){
+    var s=0;
+    for(var y=m;y<sh-m;y+=2){var o=y*sw,o2=(y+dy)*sw+dx;
+      for(var x=m;x<sw-m;x+=2){var v=p[o+x]-c[o2+x];s+=v<0?-v:v}}
+    S[(dy+R)*N+dx+R]=s;
+    if(s<best){best=s;bx=dx;by=dy}
   }
+  function sub(a,b,c){var d=a-2*b+c;return d>0?0.5*(a-c)/d:0}
+  var ix=bx+R,iy=by+R;
+  if(ix>0&&ix<N-1)bx+=sub(S[iy*N+ix-1],best,S[iy*N+ix+1]);
+  if(iy>0&&iy<N-1)by+=sub(S[(iy-1)*N+ix],best,S[(iy+1)*N+ix]);
+  return [bx,by];
+}
 
   function loop(){
     requestAnimationFrame(loop);
